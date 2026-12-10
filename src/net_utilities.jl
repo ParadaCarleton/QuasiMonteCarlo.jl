@@ -47,9 +47,23 @@ end
 
 Convert a vector of pad "bits" in base b into a number y∈[0,1[.
 
-For `T <: Rational` this is the exact value ∑ₖ bitsₖ/bᵏ. For `T <: AbstractFloat` it is
-the midpoint of the cell of width b⁻ᵐ given by the leading `m` bits, where `m` is the
-largest number of bits that `T` can hold exactly, so the result lies strictly in ]0,1[.
+For `T <: Rational` this is the exact value ∑ₖ bitsₖ/bᵏ.
+For `T <: AbstractFloat` it reads the first `m` digits, with `m` the largest count where `b^m ≤ maxintfloat(T)`.
+Each cell of width `b^-m` then holds a value of `T`. Near 1, `T` cannot separate the cells of later digits, so they are ignored.
+The result is the value of `T` nearest the midpoint of the `m`-digit cell and inside it (see `round_into_cell`).
+A base above `maxintfloat(T)` throws a `DomainError`, because some of its one-digit cells hold no value of `T`.
+
+# Examples
+
+```jldoctest
+julia> using QuasiMonteCarlo
+
+julia> QuasiMonteCarlo.bits2unif(Float16, fill(1, 11), 2) # top cell [1 - 2^-11, 1)
+Float16(0.9995)
+
+julia> QuasiMonteCarlo.bits2unif(Float32, [0; fill(1, 31)], 2) < 1 // 2 # 0.0111…1 stays below 1/2
+true
+```
 """
 function bits2unif(
         ::Type{T}, bits::AbstractVector{<:Integer},
@@ -68,20 +82,71 @@ function bits2unif(
         ::Type{T}, bits::AbstractVector{<:Integer},
         b::Integer
     ) where {T <: AbstractFloat}
-    # First bits are highest order. They give the index `k` of a cell of width 1/scale,
-    # with scale = bᵐ ≤ 2^(p - 1) for p = precision(T), so `2k + 1` and `2scale` are exact
-    # in `T` and the rounded midpoint lies in [2^-p, 1 - 2^-p].
-    max_scale = exp2(T(precision(T) - 1))
-    k = zero(T)
-    scale = one(T)
-    for bit in bits
-        if scale * b > max_scale
-            break
-        end
-        k = k * b + bit
-        scale *= b
+    I = cell_integer(T)
+    most_cells = I(maxintfloat(T))
+    b <= most_cells || throw(DomainError(b, "some base-$b digit cells hold no $T value; use a base up to $most_cells"))
+    base = I(b)
+    limit = most_cells ÷ base
+    # First bits are highest order; the cell index is exact in `I`.
+    index, cells = zero(I), one(I)
+    for digit in bits
+        cells > limit && break
+        index, cells = index * base + I(digit), cells * base
     end
-    return (2k + 1) / (2scale)
+    return round_into_cell(T, index, cells)
+end
+
+"""
+    cell_integer(::Type{T}) where {T <: AbstractFloat} -> Type{<:Integer}
+
+Return an integer type that holds every cell count up to `maxintfloat(T)` exactly.
+
+# Examples
+
+```jldoctest
+julia> using QuasiMonteCarlo
+
+julia> QuasiMonteCarlo.cell_integer(Float32)
+UInt64
+```
+"""
+cell_integer(::Type{<:Union{Float16, Float32, Float64}}) = UInt64
+cell_integer(::Type{<:AbstractFloat}) = BigInt
+
+"""
+    round_into_cell(::Type{T}, index::Integer, cells::Integer) where {T <: AbstractFloat} -> T
+
+Return the value of `T` nearest the midpoint of the cell `[index, index + 1) / cells`, and inside that cell.
+The cell must lie in `[0, 1)` and hold a value of `T`, so `cells ≤ maxintfloat(T)`. The result lies strictly in ]0,1[.
+
+Rounding can move the midpoint out of its cell: the top Float16 cell `[1 - 2^-11, 1)` rounds to 1.
+The result then steps back into the cell. Each edge test uses one `fma`, which rounds once and so keeps the exact sign.
+
+# Examples
+
+```jldoctest
+julia> using QuasiMonteCarlo
+
+julia> QuasiMonteCarlo.round_into_cell(Float16, 2047, 2048)
+Float16(0.9995)
+
+julia> QuasiMonteCarlo.round_into_cell(Float16, 0, 2048)
+Float16(0.0002441)
+```
+"""
+function round_into_cell(::Type{T}, index::Integer, cells::Integer) where {T <: AbstractFloat}
+    0 <= index < cells <= maxintfloat(T) || throw(DomainError((index, cells), "the cell must lie in [0, 1) and hold a $T value"))
+    W = promote_type(T, Float64)
+    # Exact, as `cells ≤ maxintfloat(T) ≤ maxintfloat(W)`.
+    lower, upper, scale = W(index), W(index + 1), W(cells)
+    rounded = T((lower + one(W) / 2) / scale)
+    while fma(W(rounded), scale, -upper) >= 0
+        rounded = prevfloat(rounded)
+    end
+    while fma(W(rounded), scale, -lower) < 0
+        rounded = nextfloat(rounded)
+    end
+    return rounded
 end
 
 function bits2unif(bits::AbstractVector{<:Integer}, b::Integer)
