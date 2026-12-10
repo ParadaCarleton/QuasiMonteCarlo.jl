@@ -93,6 +93,13 @@ OwenScramble
 LaineKarrasScramble
 ```
 
+  - `HashOwenScramble` applies hashed cyclic digit shifts. It accepts packed base-2 words from `DigitalNetSample`.
+
+```@docs
+HashOwenScramble
+randomize(::AbstractMatrix{<:Unsigned}, ::HashOwenScramble)
+```
+
 ## Other methods
 
 `Shift(rng)` a.k.a. Cranley-Patterson Rotation. It is by far the fastest method; it is used in `LatticeRuleScramble` for example.
