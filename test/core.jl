@@ -946,6 +946,13 @@ end
     @test abs(mean(draws) - 0.5) < 4 * sqrt(1 / 12 / length(draws))
 end
 
+@testset "HashOwenScramble adds the shift without digit overflow" begin
+    digits = reshape(Int8[126], 1, 1, 1)
+    scramble = HashOwenScramble(base = Int8(127), pad = Int8(1), rng = Xoshiro(0, 1, 0, 0))
+    result = QuasiMonteCarlo.randomize_bits!(similar(digits), digits, scramble)
+    @test only(result) === Int8(45)
+end
+
 @testset "HashOwenScramble on packed digit words" begin
     d, n = 4, 300
     sobol = SobolSeq(d).m .<< (32 .- (1:32)')

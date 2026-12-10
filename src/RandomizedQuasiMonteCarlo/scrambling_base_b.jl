@@ -910,7 +910,7 @@ function randomize_bits!(
         R::HashOwenScramble
     ) where {T <: Integer}
     pad, n, d = size(origin_bits)
-    b = UInt64(R.base)
+    base = UInt64(R.base)
     seed = rand(R.rng, UInt64)
     for s in 1:d
         key = root_node(seed, s, R)
@@ -918,9 +918,8 @@ function randomize_bits!(
             node = key # the hash of the digits above digit k
             for k in 1:pad
                 digit = origin_bits[k, i, s]
-                # `node * b / 2^64`, a uniform shift in 0:(b - 1).
-                shift = (widemul(node, b) >> 64) % UInt64
-                random_bits[k, i, s] = (digit + T(shift)) % R.base
+                0 <= digit < base || throw(DomainError(digit, "a base-$base digit must lie in 0:$(base - 1)"))
+                random_bits[k, i, s] = T(add_mod(UInt64(digit), node_shift(node, base), base))
                 node = splitmix64(node + (UInt64(digit) + 1) * 0x9e3779b97f4a7c15)
             end
         end
