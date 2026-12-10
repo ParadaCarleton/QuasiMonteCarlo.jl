@@ -895,11 +895,11 @@ Base.@kwdef struct HashOwenScramble{I <: Integer} <: ScrambleMethod
 end
 
 """SplitMix64's output function: a bijective avalanche of 64 bits."""
-function splitmix64(value::Unsigned)
-    x = UInt64(value) + 0x9e3779b97f4a7c15
-    x = (x ⊻ (x >> 30)) * 0xbf58476d1ce4e5b9
-    x = (x ⊻ (x >> 27)) * 0x94d049bb133111eb
-    return x ⊻ (x >> 31)
+function splitmix64(word::Unsigned)
+    mixed = UInt64(word) + 0x9e3779b97f4a7c15
+    mixed = (mixed ⊻ (mixed >> 30)) * 0xbf58476d1ce4e5b9
+    mixed = (mixed ⊻ (mixed >> 27)) * 0x94d049bb133111eb
+    return mixed ⊻ (mixed >> 31)
 end
 
 root_node(seed::UInt64, dimension::Integer, ::HashOwenScramble) = splitmix64(seed ⊻ splitmix64(UInt64(dimension)))

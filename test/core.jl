@@ -865,7 +865,7 @@ end
     @test QuasiMonteCarlo.sample(n, d, SobolSample()) ==
         net[:, [(k ⊻ (k >> 1)) + 1 for k in n:(2n - 1)]]
 
-    function stratified(points)
+    function stratified(points::AbstractMatrix{<:Real})
         # Each coordinate puts exactly one point in each interval [k, k + 1) / n.
         strata = 0:(size(points, 2) - 1)
         return all(sort(floor.(Int, row .* size(points, 2))) == strata for row in eachrow(points))
@@ -917,14 +917,15 @@ end
     digits = reshape([0, 1, 2], 1, 3, 1)
     shifted = QuasiMonteCarlo.randomize_bits!(similar(digits), digits, HashOwenScramble(base = 3, pad = 1, rng = Xoshiro(1)))
     @test mod.(vec(shifted) .- first(shifted), 3) == vec(digits)
-    shared_digits(x, y) = something(findfirst(x .!= y), length(x) + 1) - 1
+    shared_digits(left::AbstractVector{<:Integer}, right::AbstractVector{<:Integer}) =
+        something(findfirst(left .!= right), length(left) + 1) - 1
     # A nested scramble maps the digit strings of the grid {k / bᵖᵃᵈ} onto themselves and
     # keeps the number of leading digits any two points share. Checked on the digits, as
     # `unif2bits` does not round-trip every base-3 fraction.
     for (b, pad) in ((2, 10), (3, 6))
         grid = stack(reverse(digits(k; base = b, pad)) for k in 0:(b^pad - 1))
         origin = reshape(grid, pad, :, 1)
-        scramble(seed) = QuasiMonteCarlo.randomize_bits!(similar(origin), origin, HashOwenScramble(base = b, pad = pad, rng = Xoshiro(seed)))[:, :, 1]
+        scramble(seed::Integer) = QuasiMonteCarlo.randomize_bits!(similar(origin), origin, HashOwenScramble(base = b, pad = pad, rng = Xoshiro(seed)))[:, :, 1]
         scrambled = scramble(3)
         @test sort(collect(eachcol(scrambled))) == sort(collect(eachcol(grid)))
         mapped = collect(zip(eachcol(grid), eachcol(scrambled)))
@@ -939,7 +940,7 @@ end
 
     # Any point count, and a longer sample keeps the points of a shorter one.
     points = QuasiMonteCarlo.sample(1000, 3, SobolSample())
-    R(seed) = HashOwenScramble(base = 2, pad = 32, rng = Xoshiro(seed))
+    R(seed::Integer) = HashOwenScramble(base = 2, pad = 32, rng = Xoshiro(seed))
     long = randomize(points, R(1))
     @test randomize(points[:, 1:37], R(1)) == long[:, 1:37]
     @test all(0 .<= long .< 1)
@@ -957,11 +958,12 @@ end
 end
 
 @testset "HashOwenScramble on packed digit words" begin
+    @test QuasiMonteCarlo.splitmix64(UInt64(0)) == 0xe220a8397b1dcdaf
     d, n = 4, 300
     sobol = SobolSeq(d).m .<< (32 .- (1:32)')
-    R(seed; pad = 32) = HashOwenScramble(base = 2, pad = pad, rng = Xoshiro(seed))
+    R(seed::Integer; pad::Integer = 32) = HashOwenScramble(base = 2, pad = pad, rng = Xoshiro(seed))
     """The digit-array path every ScrambleMethod shares, on the d × n points `x`."""
-    function digit_array_scramble(x, R)
+    function digit_array_scramble(x::AbstractMatrix{<:Real}, R::ScrambleMethod)
         random_x = permutedims(copy(x))
         invoke(
             QuasiMonteCarlo.randomize!,
@@ -992,7 +994,7 @@ end
     # At pad = 24, both paths keep all 24 cells' digits and round inside the cell.
     @test randomize(single, R(5; pad = 24)) == digit_array_scramble(single, R(5; pad = 24))
 
-    scrambled(count) = QuasiMonteCarlo.sample(count, d, DigitalNetSample(sobol; R = R(7)), UInt32)
+    scrambled(count::Integer) = QuasiMonteCarlo.sample(count, d, DigitalNetSample(sobol; R = R(7)), UInt32)
     # A longer scrambled sample keeps the points of a shorter one.
     @test scrambled(n)[:, 1:37] == scrambled(37)
     @test (scrambled(n) .+ 0.5) ./ 2.0^32 == QuasiMonteCarlo.sample(n, d, DigitalNetSample(sobol; R = R(7)))
