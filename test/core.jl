@@ -1060,4 +1060,3 @@ end
     masks, packed_shift = QuasiMonteCarlo.digit_words(UInt8, matrix, shift)
     @test QuasiMonteCarlo.draw_digit_words(Xoshiro(1), scramble, UInt8) == (; masks, shift = packed_shift)
 end
-
