@@ -900,6 +900,16 @@ end
     @test_throws ArgumentError QuasiMonteCarlo.sample(-1, d, DigitalNetSample(sobol))
 end
 
+@testset "DigitalNetSample rejects scrambles in another base" begin
+    generators = UInt16[0x8000;;]
+    scramble = HashOwenScramble(base = 3, pad = 2, rng = Xoshiro(1))
+    net = DigitalNetSample(generators; R = scramble)
+    @test_throws ArgumentError QuasiMonteCarlo.sample(2, 1, net)
+    @test_throws ArgumentError QuasiMonteCarlo.sample(2, 1, net, UInt16)
+    @test_throws ArgumentError DesignMatrix(2, 1, net, 1)
+    @test_throws ArgumentError QuasiMonteCarlo.sample(2, 1, DigitalNetSample(generators; R = OwenScramble(base = 3, pad = 2)))
+end
+
 @testset "HashOwenScramble scrambles each point on its own" begin
     digits = reshape([0, 1, 2], 1, 3, 1)
     shifted = QuasiMonteCarlo.randomize_bits!(similar(digits), digits, HashOwenScramble(base = 3, pad = 1, rng = Xoshiro(1)))

@@ -99,6 +99,7 @@ function DigitalNetSample(file::Union{AbstractString, IO}; R::RandomizationMetho
 end
 
 function sample(n::Integer, d::Integer, S::DigitalNetSample, T::Type = Float64)
+    check_scramble(S, d, S.R)
     if !isnothing(S.shift)
         return _digits2unif.(T, _shifted_net_digits(n, d, S))
     end
@@ -114,6 +115,7 @@ function _sample_net(n::Integer, d::Integer, C::AbstractMatrix{<:Unsigned}, R::D
 end
 
 function sample(n::Integer, d::Integer, S::DigitalNetSample, ::Type{T}) where {T <: Unsigned}
+    check_scramble(S, d, S.R)
     if !isnothing(S.shift)
         return _leading_digits.(T, _shifted_net_digits(n, d, S))
     end
@@ -122,6 +124,8 @@ function sample(n::Integer, d::Integer, S::DigitalNetSample, ::Type{T}) where {T
     end
     return _sample_words(n, d, S.generating_matrices, S.R, T)
 end
+
+check_scramble(::DigitalNetSample, ::Integer, R::ScrambleMethod) = check_base(R, 2)
 
 function _sample_words(n::Integer, d::Integer, C::AbstractMatrix{<:Unsigned}, R::RandomizationMethod, ::Type{T}) where {T}
     return randomize(_leading_digits.(T, _digital_net_digits(n, d, C)), R)
