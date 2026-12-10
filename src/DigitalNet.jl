@@ -234,7 +234,7 @@ end
 
 Decode the first `pad` digits of the left-aligned integer `x` with the rounding used by `bits2unif`.
 """
-function _scrambled_digits2unif(::Type{T}, x::Unsigned, pad::Integer) where {T <: Base.IEEEFloat}
+function _scrambled_digits2unif(::Type{T}, x::Unsigned, pad::Integer) where {T <: MachineFloat}
     return word_midpoint(T, x, min(pad, 8 * sizeof(x)))
 end
 
