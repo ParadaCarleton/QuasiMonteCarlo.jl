@@ -1031,11 +1031,11 @@ function scramble_generators(
     draws = [draw_digit_words(R.rng, R, U) for _ in 1:d]
     scrambled = stack(
         [
-            [multiply_digits(masks, word) for word in generators]
-                for ((masks, _), generators) in zip(draws, eachrow(@view generating_matrices[1:d, :]))
+            [multiply_digits(draw.masks, word) for word in generators]
+                for (draw, generators) in zip(draws, eachrow(@view generating_matrices[1:d, :]))
         ]; dims = 1
     )
-    return scrambled, last.(draws)
+    return scrambled, [draw.shift for draw in draws]
 end
 
 @public scramble_generators
@@ -1049,12 +1049,12 @@ a word gives digit `k` of the product), and the shift.
 """
 function draw_digit_words(rng::AbstractRNG, R::MatousekScramble, ::Type{U}) where {U <: Unsigned}
     matrix, shift = getmatousek(rng, Int(R.pad), R.base)
-    masks = [digits_to_word(U, row) for row in eachrow(matrix)]
-    return masks, digits_to_word(U, shift)
+    masks, packed_shift = digit_words(U, matrix, shift)
+    return (; masks, shift = packed_shift)
 end
 
 function draw_digit_words(rng::AbstractRNG, R::DigitalShift, ::Type{U}) where {U <: Unsigned}
     shift = rand(rng, 0:(R.base - 1), Int(R.pad))
     identity_masks = [one(U) << (8 * sizeof(U) - digit) for digit in 1:Int(R.pad)]
-    return identity_masks, digits_to_word(U, shift)
+    return (; masks = identity_masks, shift = digits_to_word(U, shift))
 end

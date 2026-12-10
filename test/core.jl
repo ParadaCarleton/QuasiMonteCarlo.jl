@@ -1027,3 +1027,10 @@ end
     @test_throws ArgumentError DigitalNetSample(sobol; R = Scramble(base = 2, pad = 32), shift = zeros(UInt32, d))
 end
 
+@testset "Matousek generator draws use the digit packing convention" begin
+    scramble = MatousekScramble(base = 2, pad = 4)
+    matrix, shift = QuasiMonteCarlo.getmatousek(Xoshiro(1), scramble.pad, scramble.base)
+    masks, packed_shift = QuasiMonteCarlo.digit_words(UInt8, matrix, shift)
+    @test QuasiMonteCarlo.draw_digit_words(Xoshiro(1), scramble, UInt8) == (; masks, shift = packed_shift)
+end
+
