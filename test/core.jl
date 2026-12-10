@@ -983,8 +983,11 @@ end
     # arrays. A float scramble is the midpoint of its cell, half a last digit above the word.
     for seed in 1:3
         reference = digit_array_scramble(points, R(seed))
-        @test (randomize(words, R(seed)) .+ 0.5) ./ 2.0^32 == reference
-        @test (randomize(wide, R(seed)) .+ 2.0^31) ./ 2.0^64 == reference
+        for digit_words in (words, wide)
+            width = 8 * sizeof(eltype(digit_words))
+            randomized_words = randomize(digit_words, R(seed))
+            @test ldexp.(Float64.(randomized_words), -width) .+ ldexp(1.0, -33) == reference
+        end
         @test randomize(points, R(seed)) == reference
     end
     # A shorter pad clears the digits after it; Float32 holds the leading 24 digits exactly.

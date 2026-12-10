@@ -930,13 +930,12 @@ end
 """
     randomize(words::AbstractMatrix{<:Unsigned}, R::HashOwenScramble)
 
-`R`'s scramble of left-aligned base-2 digit words, one word per coordinate of the
-`d × n` point matrix `words`. The leading `R.pad` digits of each word are scrambled as the
-matching fraction's digits would be, and the digits after them are cleared. A float
-scramble returns the midpoint of each scrambled cell (see `bits2unif`), so for `w`-bit
-words `(randomize(words, R) .+ 2^(w - pad - 1)) ./ 2^w` equals `randomize(words ./ 2^w, R)`
-whenever the floats hold `pad + 1` digits. Needs `R.base == 2` and
-`R.pad ≤ 8 * sizeof(eltype(words))`.
+Scramble the leading `R.pad` digits of each left-aligned word, with one word per point coordinate.
+Clear the remaining digits. Use `R.base == 2` and a `pad` within the word width.
+To compare with float output, use fresh scrambles with the same seed.
+For a `w`-bit word, scale the scrambled word by `2.0^(-w)`.
+Add `2.0^(-Int(R.pad) - 1)` to get the cell midpoint.
+This gives the scrambled float when the input digits and midpoint are exactly representable.
 
 # Examples
 
