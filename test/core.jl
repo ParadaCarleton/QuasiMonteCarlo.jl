@@ -603,6 +603,9 @@ end
 end
 
 @testset "bits2unif puts each point in its exact leading-digit cell" begin
+    index, cells = UInt64(1) << 52, UInt64(3)^33
+    rounded = QuasiMonteCarlo.round_into_cell(Float64, index, cells)
+    @test index <= Rational{BigInt}(rounded) * cells < index + 1
     # Float64(1/3) < 1/3, so a sum of digit weights puts 0.1000…₃ in the first third.
     thirds = [3 * Rational{BigInt}(QuasiMonteCarlo.bits2unif(Float64, [digit; zeros(Int, 63)], 3)) for digit in 0:2]
     @test all(0:2 .<= thirds .< 1:3)

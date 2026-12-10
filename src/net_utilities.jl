@@ -50,7 +50,7 @@ Convert a vector of pad "bits" in base b into a number y∈[0,1[.
 For `T <: Rational` this is the exact value ∑ₖ bitsₖ/bᵏ.
 For `T <: AbstractFloat` it reads the first `m` digits, with `m` the largest count where `b^m ≤ maxintfloat(T)`.
 Each cell of width `b^-m` then holds a value of `T`. Near 1, `T` cannot separate the cells of later digits, so they are ignored.
-The result is the value of `T` nearest the midpoint of the `m`-digit cell and inside it (see `round_into_cell`).
+The result approximates the midpoint of the `m`-digit cell and stays inside it (see `round_into_cell`).
 A base above `maxintfloat(T)` throws a `DomainError`, because some of its one-digit cells hold no value of `T`.
 
 # Examples
@@ -116,11 +116,12 @@ cell_integer(::Type{<:AbstractFloat}) = BigInt
 """
     round_into_cell(::Type{T}, index::Integer, cells::Integer) where {T <: AbstractFloat} -> T
 
-Return the value of `T` nearest the midpoint of the cell `[index, index + 1) / cells`, and inside that cell.
+Round the computed midpoint to `T` and keep the result inside the cell `[index, index + 1) / cells`.
 The cell must lie in `[0, 1)` and hold a value of `T`, so `cells ≤ maxintfloat(T)`. The result lies strictly in ]0,1[.
 
 Rounding can move the midpoint out of its cell: the top Float16 cell `[1 - 2^-11, 1)` rounds to 1.
 The result then steps back into the cell. Each edge test uses one `fma`, which rounds once and so keeps the exact sign.
+Computing the midpoint can itself round, so the result can differ from rounding the exact midpoint directly.
 
 # Examples
 
