@@ -848,9 +848,9 @@ function randomize_bits!(
 end
 
 """
-    HashOwenScramble(base::Integer; pad = 32, rng = Random.TaskLocalRNG()) <: ScrambleMethod
+    HashOwenScramble(; base::Integer, pad = 32, rng = Random.TaskLocalRNG()) <: ScrambleMethod
 
-Nested Uniform Scramble whose permutations are hashed rather than stored.
+Nested digit scramble with a hashed cyclic shift at each node of the digit tree.
 
 # Fields
 
@@ -859,14 +859,13 @@ Nested Uniform Scramble whose permutations are hashed rather than stored.
 - `rng::AbstractRNG = Random.TaskLocalRNG()`: Random-number generator from which each
   `randomize` call draws one 64-bit seed.
 
-Digit `k` of a coordinate is shifted modulo `base` by a hash of the seed, the dimension
-and the `k - 1` digits above it: the same nested scramble as [`OwenScramble`](@ref),
-applied to all `pad` digits. The scramble of a point therefore depends only on the point
-and the seed, never on the other points, so
-
-  - any number of points can be scrambled (`OwenScramble` needs `n` to be a power of `base`), and
-  - the first `n` points of a scrambled sequence are the scrambled first `n` points: extending
-    a sample keeps the points already drawn.
+Digit `k` of a coordinate is shifted modulo `base`.
+The hash uses the seed, the dimension, and the `k - 1` preceding input digits.
+In base 2, the two cyclic shifts give both permutations of one digit.
+In larger bases, cyclic shifts preserve modular differences between digits and restrict the pair law.
+All node shifts derive from one 64-bit seed.
+Any point count is valid, as with [`OwenScramble`](@ref).
+With the same seed, extending the input matrix preserves the preceding scrambled points.
 
 It costs `O(pad)` hashes per coordinate and stores no permutation tables. In base 2
 with `pad` no larger than the float's precision, the points are scrambled as packed

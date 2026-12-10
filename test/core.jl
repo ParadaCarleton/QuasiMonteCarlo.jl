@@ -901,6 +901,9 @@ end
 end
 
 @testset "HashOwenScramble scrambles each point on its own" begin
+    digits = reshape([0, 1, 2], 1, 3, 1)
+    shifted = QuasiMonteCarlo.randomize_bits!(similar(digits), digits, HashOwenScramble(base = 3, pad = 1, rng = Xoshiro(1)))
+    @test mod.(vec(shifted) .- first(shifted), 3) == vec(digits)
     shared_digits(x, y) = something(findfirst(x .!= y), length(x) + 1) - 1
     # A nested scramble maps the digit strings of the grid {k / bᵖᵃᵈ} onto themselves and
     # keeps the number of leading digits any two points share. Checked on the digits, as
