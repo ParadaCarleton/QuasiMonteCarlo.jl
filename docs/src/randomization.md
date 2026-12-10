@@ -75,16 +75,35 @@ The implemented `ScramblingMethods` are
 DigitalShift
 ```
 
-  - `MatousekScramble` a.k.a. Linear Matrix Scramble is what people use in practice. Indeed, the observed performances are similar to `OwenScramble` for a lesser numerical cost.
+  - `MatousekScramble` a.k.a. Linear Matrix Scramble is what people use in practice. Its observed performance is similar to `OwenScramble`.
 
 ```@docs
 MatousekScramble
 ```
 
-  - `OwenScramble` a.k.a. Nested Uniform Scramble is the most understood theoretically, but is more costly to operate.
+  - `OwenScramble` a.k.a. Nested Uniform Scramble is the most understood theoretically. It hashes its permutations, so it scrambles any number of points. With the same seed, a longer input matrix keeps the scrambled points of its first columns.
 
 ```@docs
 OwenScramble
+```
+
+  - `LaineKarrasScramble` is a fast hashed Owen-type scramble for base 2. It preserves net properties at sufficient digit depth. See its docstring for the finite-grid limits.
+
+```@docs
+LaineKarrasScramble
+```
+
+  - `HashOwenScramble` applies hashed cyclic digit shifts. It accepts packed base-2 words from `DigitalNetSample`.
+
+```@docs
+HashOwenScramble
+randomize(::AbstractMatrix{<:Unsigned}, ::HashOwenScramble)
+```
+
+`MatousekScramble` and `DigitalShift` can also scramble a digital net's generating matrices.
+
+```@docs
+QuasiMonteCarlo.scramble_generators
 ```
 
 ## Other methods

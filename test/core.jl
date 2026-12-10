@@ -4,6 +4,7 @@ using Test
 using Statistics, LinearAlgebra, StatsBase, Random
 using Primes, Combinatorics, Distributions, IntervalArithmetic
 using HypothesisTests
+using Sobol: SobolSeq
 
 # struct InertSampler <: Random.AbstractRNG end
 # InertSampler(args...; kwargs...) = InertSampler()
@@ -207,6 +208,28 @@ end
     end
 end
 
+@testset "Van der Corput Sequence with a randomization" begin
+    base, n = 3, 27
+    plain = QuasiMonteCarlo.sample(n, 1, VanDerCorputSample(; base))
+    randomizations = (
+        Shift(rng = Xoshiro(1)), DigitalShift(; base, rng = Xoshiro(1)),
+        OwenScramble(; base, rng = Xoshiro(1)), MatousekScramble(; base, rng = Xoshiro(1)),
+    )
+    for R in randomizations
+        s = QuasiMonteCarlo.sample(n, 1, VanDerCorputSample(; base, R))
+        @test s isa Vector{Float64} && length(s) == n
+        # One randomization for all points keeps one point in each cell of width 1/n.
+        @test sort(floor.(Int, n .* s)) == 0:(n - 1)
+        @test s != plain
+        # The iterators give 1 × n matrices with the same property.
+        sampler = VanDerCorputSample(; base, R)
+        for matrices in (collect(DesignMatrix(n, 1, sampler, 2)), QuasiMonteCarlo.generate_design_matrices(n, 1, sampler, 2))
+            @test all(size(matrix) == (1, n) && sort(floor.(Int, n .* vec(matrix))) == 0:(n - 1) for matrix in matrices)
+            @test allunique(matrices)
+        end
+    end
+end
+
 @testset "SobolSample" begin
     lb = [0.0, 0.0, 0.0]
     ub = [1.0, 1.0, 1.0]
@@ -234,6 +257,21 @@ end
         @test μ[i] ≈ 0.5 atol = 2 / n
         @test variance[i] ≈ 1 / 12 rtol = 2 / n
     end
+end
+
+@testset "radical-inverse samplers count index digits exactly" begin
+    # One point has one index digit, so it is the center of the unit interval.
+    @test QuasiMonteCarlo.sample(1, 1, VanDerCorputSample(base = 3)) == [0.5]
+    @test QuasiMonteCarlo.sample(1, 3, HaltonSample()) == fill(0.5, 3, 1)
+    # Every coordinate of the one Faure point is the same offset, strictly inside the unit interval.
+    one_point = only(eachcol(QuasiMonteCarlo.sample(1, 3, FaureSample())))
+    @test length(one_point) == 3 && allequal(one_point) && 0 < first(one_point) < 1
+    # Float `ceil(log(5, 125))` is 4. The first Faure point is its offset, which one more digit divides by the base.
+    @test QuasiMonteCarlo.sample(125, 5, FaureSample())[:, 1] ≈ QuasiMonteCarlo.sample(25, 5, FaureSample())[:, 1] ./ 5
+    # Zero points have no index to count, so every sampler rejects them.
+    @test_throws AssertionError QuasiMonteCarlo.sample(0, 2, HaltonSample())
+    @test_throws AssertionError QuasiMonteCarlo.sample(0, 2, FaureSample())
+    @test_throws AssertionError QuasiMonteCarlo.sample(0, 1, VanDerCorputSample(base = 2))
 end
 
 @testset "Faure Sample" begin
@@ -408,6 +446,32 @@ end
         @test isa(B, Matrix{typeof(B[1][1])}) == true
         @test size(B) == (d, n)
     end
+    # Invalid arguments fail with the messages that `sample` gives.
+    @test_throws AssertionError(QuasiMonteCarlo.ZERO_SAMPLES_MESSAGE) QuasiMonteCarlo.generate_design_matrices(0, lb, ub, SobolSample(), num_mat)
+    @test_throws AssertionError(QuasiMonteCarlo.DIM_MISMATCH_MESSAGE) QuasiMonteCarlo.generate_design_matrices(n, lb, ub[1:2], SobolSample(), num_mat)
+    @test_throws AssertionError(QuasiMonteCarlo.UB_LB_MESSAGE) QuasiMonteCarlo.generate_design_matrices(n, ub, lb, SobolSample(), num_mat)
+    # A zero count fails before the bounds are read.
+    unreadable = Iterators.map(_ -> error("the bounds were read"), 1:2)
+    @test_throws AssertionError(QuasiMonteCarlo.ZERO_SAMPLES_MESSAGE) QuasiMonteCarlo.generate_design_matrices(0, unreadable, unreadable, RandomSample(), 2)
+    # Scalar, tuple and single-pass bounds give the matrices of the equal vector bounds.
+    for (lower, upper) in (([-2.0], [2.0]), ([-2.0, 0.0], [2.0, 4.0]))
+        expected = QuasiMonteCarlo.generate_design_matrices(3, lower, upper, RandomSample(rng = Xoshiro(208)), 2)
+        @test all(size(matrix) == (length(lower), 3) for matrix in expected) && length(expected) == 2
+        @test QuasiMonteCarlo.generate_design_matrices(3, Iterators.Stateful(lower), Iterators.Stateful(upper), RandomSample(rng = Xoshiro(208)), 2) == expected
+        @test QuasiMonteCarlo.generate_design_matrices(3, lower, Iterators.Stateful(upper), RandomSample(rng = Xoshiro(208)), 2) == expected
+        @test QuasiMonteCarlo.generate_design_matrices(3, Tuple(lower), Tuple(upper), RandomSample(rng = Xoshiro(208)), 2) == expected
+    end
+    @test QuasiMonteCarlo.generate_design_matrices(3, -2.0, 2.0, RandomSample(rng = Xoshiro(208)), 2) == QuasiMonteCarlo.generate_design_matrices(3, [-2.0], [2.0], RandomSample(rng = Xoshiro(208)), 2)
+end
+
+@testset "RandomSample iterator follows the sampler's RNG" for ambient_seed in (1, 2)
+    Random.seed!(ambient_seed)
+    sampler = RandomSample(Xoshiro(295))
+    reference = RandomSample(Xoshiro(295))
+    iterator = DesignMatrix(8, 2, sampler, 4, Float32)
+    @test eltype(iterator) == Matrix{Float32}
+    @test [copy(X) for X in iterator] == [QuasiMonteCarlo.sample(8, 2, reference, Float32) for _ in 1:4]
+    @test rand(sampler.rng) == rand(reference.rng)
 end
 
 @testset "iterators" begin
@@ -417,9 +481,22 @@ end
     num_mat = 4
 
     f(x) = prod(x) * 2^length(x) # test function ∫f(x)dᵈx = 1
+    estimate(X) = mean(f(c) for c in eachcol(X))
+
+    reference = RandomSample(Xoshiro(295))
+    mc = DesignMatrix(n, d, RandomSample(Xoshiro(295)), num_mat)
+    @test [estimate(X) for X in mc] == [estimate(QuasiMonteCarlo.sample(n, d, reference)) for _ in 1:num_mat]
+
+    @testset "default RandomSample" begin
+        Random.seed!(295)
+        expected = [rand(Float64, d, n) for _ in 1:num_mat]
+        expected_next = rand()
+        Random.seed!(295)
+        @test [copy(X) for X in DesignMatrix(n, d, RandomSample(), num_mat)] == expected
+        @test rand() == expected_next
+    end
 
     algorithms = [
-        RandomSample(),
         Beta(0.2, 0.8),
         # LatticeRuleSample(R = Shift()), # TODO add support for LatticeRule
         SobolSample(R = OwenScramble(base = 2, pad = m)),
@@ -431,7 +508,7 @@ end
         iterator = DesignMatrix(n, d, algorithm, num_mat)
         X = QuasiMonteCarlo.next!(iterator)
         @test isa(X, Matrix{eltype(X)}) == true
-        μ = [mean(f(c) for c in eachcol(X)) for X in iterator] # Check that iterator do work!
+        μ = [estimate(X) for X in iterator] # Check that iterator do work!
         if !isa(algorithm, Beta) # The Beta distribution is not Uniform hence we do not expect the μ to be close to 1. We could compute the expected results but it would involve a β function dependency.
             @test μ ≈ ones(num_mat) atol = 5.0e-2 # the results for different randomization should all be close to 1. Arbitrarily we allow 5% error.
         end
@@ -484,13 +561,83 @@ end
     x = (0 // 16):(1 // 16):(15 // 16)
     bits = QuasiMonteCarlo.unif2bits(x, b)
     y = [QuasiMonteCarlo.bits2unif(s, b) for s in eachcol(bits)]
-    @test x == y
+    # the midpoint of the cell of width 2^-32 given by the 32 bits
+    @test y == x .+ 2.0^-33
 
     b = 3
     x = (0 // 27):(1 // 27):(26 // 27)
     bits = QuasiMonteCarlo.unif2bits(x, b, pad = 8)
     y = [QuasiMonteCarlo.bits2unif(Rational, s, b) for s in eachcol(bits)]
     @test x == y
+end
+
+@testset "bits2unif stays strictly inside (0, 1)" begin
+    for T in (Float16, Float32, Float64), b in (2, 3, 5, 7), pad in (4, 32, 64)
+        # all digits b - 1 summed to 1.0f0 in Float32 before
+        @test 0 < QuasiMonteCarlo.bits2unif(T, fill(b - 1, pad), b) < 1
+        @test 0 < QuasiMonteCarlo.bits2unif(T, zeros(Int, pad), b) < 1
+    end
+end
+
+@testset "bits2unif keeps every digit cell that the float type can hold" begin
+    # All 2048 cells of an 11-digit binary grid hold a Float16 value in (0, 1).
+    grid = reshape(Float16.(0:2047) ./ Float16(2048), 1, :)
+    for scramble in (DigitalShift, MatousekScramble, OwenScramble)
+        output = randomize(grid, scramble(base = 2, pad = 11, rng = MersenneTwister(197)))
+        @test output isa Matrix{Float16} && all(0 .< output .< 1)
+        @test sort(floor.(Int, 2048 .* Float64.(vec(output)))) == 0:2047
+    end
+    # One base-1031 digit is more than Float16 holds exactly, and each cell still holds a value.
+    decoded = [QuasiMonteCarlo.bits2unif(Float16, [digit], 1031) for digit in 0:1030]
+    @test all(0 .< decoded .< 1)
+    @test floor.(Int, 1031 .* Float64.(decoded)) == 0:1030
+    @test [QuasiMonteCarlo.round_into_cell(Float16, 2047, 2048), QuasiMonteCarlo.round_into_cell(Float16, 0, 2048)] == Float16[1 - 2.0^-11, 2.0^-12]
+    @test_throws DomainError QuasiMonteCarlo.round_into_cell(Float16, 0, 4096)
+    @test_throws DomainError QuasiMonteCarlo.round_into_cell(Float16, 3, 3)
+    @test_throws DomainError QuasiMonteCarlo.bits2unif(Float16, [1], 2053)
+    # The midpoint of [0.5 + 2^-53, 0.5 + 2^-52) ties to its upper edge in Float64.
+    @test QuasiMonteCarlo.bits2unif(Float64, [1; zeros(Int, 51); 1], 2) == 0.5 + 2.0^-53
+    # Digits past b^m = maxintfloat(T) are ignored, so 1024 zero bits give the 53-digit cell midpoint.
+    @test QuasiMonteCarlo.bits2unif(Float64, zeros(Int, 1024), 2) == 2.0^-54
+    @test QuasiMonteCarlo.bits2unif(Float32, [0; ones(Int, 31)], 2) == prevfloat(0.5f0)
+end
+
+@testset "bits2unif puts each point in its exact leading-digit cell" begin
+    index, cells = UInt64(1) << 52, UInt64(3)^33
+    rounded = QuasiMonteCarlo.round_into_cell(Float64, index, cells)
+    @test index <= Rational{BigInt}(rounded) * cells < index + 1
+    # Float64(1/3) < 1/3, so a sum of digit weights puts 0.1000…₃ in the first third.
+    thirds = [3 * Rational{BigInt}(QuasiMonteCarlo.bits2unif(Float64, [digit; zeros(Int, 63)], 3)) for digit in 0:2]
+    @test all(0:2 .<= thirds .< 1:3)
+    rng = Xoshiro(197)
+    for T in (Float16, Float32, Float64), base in (2, 3, 5, 10, 1031), trial in 1:400
+        pad = rand(rng, 1:70)
+        bits = rand(rng, 0:(base - 1), pad)
+        # Values near a cell edge: a run of top or bottom digits after a random prefix.
+        trial % 2 == 0 && (bits[rand(rng, 1:pad):end] .= rand(rng, (0, base - 1)))
+        point = Rational{BigInt}(QuasiMonteCarlo.bits2unif(T, bits, base))
+        resolved = count(digits -> big(base)^digits <= maxintfloat(T), 1:pad)
+        index = sum(big(bits[j]) * big(base)^(resolved - j) for j in 1:resolved; init = big(0))
+        cells = big(base)^resolved
+        @test 0 < point < 1 && index <= point * cells < index + 1
+    end
+end
+
+@testset "Scrambled points stay strictly inside (0, 1)" begin
+    # with pad = m, each coordinate has one point in every cell of width b^-m, including
+    # [0, b^-m[ and [1 - b^-m, 1[
+    d = 5
+    cases = [
+        (T, sampler, b, m, R)
+            for T in (Float32, Float64)
+            for (sampler, b, m) in ((SobolSample, 2, 6), (FaureSample, 5, 3))
+            for R in (OwenScramble, MatousekScramble, DigitalShift)
+    ]
+    for (T, sampler, b, m, R) in cases
+        x = QuasiMonteCarlo.sample(b^m, d, sampler(R = R(base = b, pad = m)), T)
+        @test eltype(x) == T
+        @test all(u -> 0 < u < 1, x)
+    end
 end
 
 @testset "Randomized Quasi Monte Carlo" begin
@@ -602,4 +749,314 @@ end
         )
     end
     @test all(pass)
+end
+
+"""The 32 leading digits of each coordinate of `points` scrambled by `Scramble` seeded by `seed`."""
+function scrambled_words(Scramble, points, seed)
+    scrambled = randomize(points, Scramble(base = 2, pad = 32, rng = Xoshiro(seed)))
+    return UInt32.(floor.(scrambled .* 2.0^32))
+end
+
+"""The sorted numbers of points in each box of the grid that splits dimension `s` into `2^splits[s]` cells."""
+function box_counts(words, splits)
+    counts = Dict{Vector{UInt32}, Int}()
+    for point in eachcol(words)
+        box = UInt32[word >> (32 - split) for (word, split) in zip(point, splits)]
+        counts[box] = get(counts, box, 0) + 1
+    end
+    return sort!(collect(values(counts)))
+end
+
+@testset "$Scramble scrambles a digital net into a shifted digital net of all pad digits" for Scramble in (MatousekScramble, DigitalShift)
+    d, m = 4, 6
+    n = 2^m
+    sobol = QuasiMonteCarlo.sample(n, d, SobolSample())
+    plain = UInt32.(floor.(sobol .* 2.0^32))
+    words = scrambled_words(Scramble, sobol, 3)
+    @test words != plain
+
+    # Affine over GF(2): a ⊕ b ⊕ (any point) is again a point, so the points of each
+    # dimension are a shifted subspace of dimension m.
+    for dimension in axes(words, 1)
+        points = Set(words[dimension, :])
+        anchor = words[dimension, begin]
+        @test length(points) == n
+        @test all((a ⊻ b ⊻ anchor) in points for a in points for b in points)
+    end
+
+    # A longer sample keeps the points of a shorter one, and a wider one the dimensions of a
+    # narrower one: the scramble does not depend on the number of points or dimensions.
+    longer = QuasiMonteCarlo.sample(2n, d, SobolSample())
+    @test scrambled_words(Scramble, longer, 3)[:, 1:37] == scrambled_words(Scramble, longer[:, 1:37], 3)
+    @test scrambled_words(Scramble, sobol, 3)[1:2, :] == scrambled_words(Scramble, sobol[1:2, :], 3)
+
+    # The leading digits of a scrambled point depend on the leading digits alone.
+    cells = rand(Xoshiro(1), 0:(2^10 - 1), 1, 200)
+    coarse = (cells .+ rand(Xoshiro(2), 0:(2^22 - 1), 1, 200) ./ 2^22) ./ 2^10
+    fine = (cells .+ rand(Xoshiro(3), 0:(2^22 - 1), 1, 200) ./ 2^22) ./ 2^10
+    @test floor.(Int, randomize(coarse, Scramble(base = 2, pad = 32, rng = Xoshiro(4))) .* 2^10) ==
+        floor.(Int, randomize(fine, Scramble(base = 2, pad = 32, rng = Xoshiro(4))) .* 2^10)
+    @test randomize(coarse, Scramble(base = 2, pad = 32, rng = Xoshiro(4))) != randomize(fine, Scramble(base = 2, pad = 32, rng = Xoshiro(4)))
+
+    # Box counts are those of the unscrambled net: one point per elementary interval in the
+    # first two dimensions, and the same counts as the unscrambled net in all four.
+    for first_digits in 0:m
+        @test box_counts(words[1:2, :], (first_digits, m - first_digits)) == ones(Int, n)
+    end
+    for splits in Iterators.product(fill(0:m, d)...)
+        sum(splits) == m || continue
+        @test box_counts(words, splits) == box_counts(plain, splits)
+    end
+
+    # Each scrambled point is uniform: its mean over 4000 seeds is within 4 standard errors of ½.
+    draws = [scrambled_words(Scramble, fill(0.3, 1, 1), seed)[1, 1] / 2.0^32 for seed in 1:4000]
+    @test abs(mean(draws) - 0.5) < 4 * sqrt(1 / 12 / length(draws))
+end
+
+@testset "MatousekScramble and DigitalShift do not depend on the thread" begin
+    for Scramble in (MatousekScramble, DigitalShift)
+        sobol = QuasiMonteCarlo.sample(64, 4, SobolSample())
+        serial = [scrambled_words(Scramble, sobol, seed) for seed in 1:8]
+        tasks = [Threads.@spawn(scrambled_words(Scramble, sobol, seed)) for seed in 1:8]
+        @test fetch.(tasks) == serial
+    end
+end
+
+"""The digits `(M a + c) mod base` of each column `a` of `digits`, from scalar sums over the entries of `M`."""
+function affine_reference(digits, M, c, base)
+    return [mod(sum(M[k, l] * digits[l, i] for l in axes(M, 2)) + c[k], base) for k in axes(digits, 1), i in axes(digits, 2)]
+end
+
+@testset "MatousekScramble digits equal a scalar affine reference" begin
+    n, d = 50, 3
+    # Base 2 with at most 64 or at most 128 digits scrambles packed words; other inputs use the modular product.
+    for base in (2, 3), pad in (1, 5, 32, 63, 64, 65, 127, 128, 129)
+        origin = rand(Xoshiro(pad), 0:(base - 1), pad, n, d)
+        random = similar(origin)
+        QuasiMonteCarlo.randomize_bits!(random, origin, MatousekScramble(; base, pad, rng = Xoshiro(7)))
+        rng = Xoshiro(7)
+        @test random == stack(s -> affine_reference(origin[:, :, s], QuasiMonteCarlo.getmatousek(rng, pad, base)..., base), 1:d)
+    end
+end
+
+"""Bytes that a warm `randomize_bits!` call for `R` allocates on `R.pad × n` random digits in one dimension."""
+function scramble_allocations(R, n)
+    origin = rand(Xoshiro(1), 0:(R.base - 1), Int(R.pad), n, 1)
+    random = similar(origin)
+    QuasiMonteCarlo.randomize_bits!(random, origin, R)
+    return @allocated QuasiMonteCarlo.randomize_bits!(random, origin, R)
+end
+
+@testset "MatousekScramble in base 2 allocates no digit matrix product" begin
+    # The modular product of 32 digits of 4096 points allocates a 32 × 4096 matrix of `Int`.
+    @test scramble_allocations(MatousekScramble(base = 3, pad = 32, rng = Xoshiro(2)), 4096) >= 32 * 4096 * sizeof(Int)
+    # Packed words allocate only the draws: 17760 bytes measured on 64-bit Julia 1.13.
+    @test scramble_allocations(MatousekScramble(base = 2, pad = 32, rng = Xoshiro(2)), 4096) <= 2 * 17760
+end
+
+@testset "DigitalNetSample" begin
+    d, m = 5, 8
+    n = 2^m
+    # Sobol.jl's direction integers satisfy m[j, k] < 2^k; left-align them in 32 bits.
+    sobol = SobolSeq(d).m .<< (32 .- (1:32)')
+    net = QuasiMonteCarlo.sample(2n, d, DigitalNetSample(sobol))
+    # SobolSample skips the first n - 1 points and runs in Gray-code order, so its n
+    # points are points n, ..., 2n - 1 of the digital sequence, at the Gray-code indices.
+    @test QuasiMonteCarlo.sample(n, d, SobolSample()) ==
+        net[:, [(k ⊻ (k >> 1)) + 1 for k in n:(2n - 1)]]
+
+    function stratified(points::AbstractMatrix{<:Real})
+        # Each coordinate puts exactly one point in each interval [k, k + 1) / n.
+        strata = 0:(size(points, 2) - 1)
+        return all(sort(floor.(Int, row .* size(points, 2))) == strata for row in eachrow(points))
+    end
+    @test stratified(net[:, 1:n])
+    owen = OwenScramble(base = 2, pad = 32, rng = MersenneTwister(1776))
+    scrambled = QuasiMonteCarlo.sample(n, d, DigitalNetSample(sobol; R = owen))
+    @test stratified(scrambled)
+    @test scrambled != net[:, 1:n]
+
+    # Float32 keeps only the bits it can hold, so an all-ones coordinate stays below 1.
+    @test QuasiMonteCarlo.sample(2, 1, DigitalNetSample(fill(typemax(UInt64), 1, 1)), Float32) ==
+        [0.0f0 prevfloat(1.0f0)]
+
+    # LatNet Builder `-O net` output for the Joe-Kuo nets, cut to 3 dimensions and 5 columns.
+    latnet = """
+    # Parameters for a digital net in base 2
+    3    # s = 3 dimensions
+    5    # k = 5,  n = 2^5 = 32 points
+    31   # r = 31 binary output digits
+    # Columns of gen. matrices C_1,...,C_s, one matrix per line
+    1073741824 536870912 268435456 134217728 67108864
+    1073741824 1610612736 1342177280 2013265920 1140850688
+    1073741824 1610612736 805306368 1207959552 1946157056
+    """
+    @test QuasiMonteCarlo.sample(32, 3, DigitalNetSample(IOBuffer(latnet))) == net[1:3, 1:32]
+    # LDData's `dnet` format adds the base to the same layout.
+    dnet = "# dnet\n2    # base b = 2\n" * latnet
+    @test QuasiMonteCarlo.sample(32, 3, DigitalNetSample(IOBuffer(dnet))) == net[1:3, 1:32]
+    @test_throws ArgumentError DigitalNetSample(IOBuffer(replace(dnet, "\n2 " => "\n3 ")))
+
+    @test QuasiMonteCarlo.sample(64, 2, DigitalNetSample(sobol[:, 1:6])) == net[1:2, 1:64]
+    @test_throws ArgumentError QuasiMonteCarlo.sample(65, 2, DigitalNetSample(sobol[:, 1:6]))
+    @test_throws ArgumentError QuasiMonteCarlo.sample(n, d + 1, DigitalNetSample(sobol))
+    @test_throws ArgumentError QuasiMonteCarlo.sample(-1, d, DigitalNetSample(sobol))
+end
+
+@testset "DigitalNetSample rejects scrambles in another base" begin
+    generators = UInt16[0x8000;;]
+    scramble = HashOwenScramble(base = 3, pad = 2, rng = Xoshiro(1))
+    net = DigitalNetSample(generators; R = scramble)
+    @test_throws ArgumentError QuasiMonteCarlo.sample(2, 1, net)
+    @test_throws ArgumentError QuasiMonteCarlo.sample(2, 1, net, UInt16)
+    @test_throws ArgumentError DesignMatrix(2, 1, net, 1)
+    @test_throws ArgumentError QuasiMonteCarlo.sample(2, 1, DigitalNetSample(generators; R = OwenScramble(base = 3, pad = 2)))
+end
+
+@testset "HashOwenScramble scrambles each point on its own" begin
+    trits = reshape([0, 1, 2], 1, 3, 1)
+    shifted = QuasiMonteCarlo.randomize_bits!(similar(trits), trits, HashOwenScramble(base = 3, pad = 1, rng = Xoshiro(1)))
+    @test mod.(vec(shifted) .- first(shifted), 3) == vec(trits)
+    shared_digits(left::AbstractVector{<:Integer}, right::AbstractVector{<:Integer}) =
+        something(findfirst(left .!= right), length(left) + 1) - 1
+    # A nested scramble maps the digit strings of the grid {k / bᵖᵃᵈ} onto themselves and
+    # keeps the number of leading digits any two points share. Checked on the digits, as
+    # `unif2bits` does not round-trip every base-3 fraction.
+    for (b, pad) in ((2, 10), (3, 6))
+        grid = stack(reverse(digits(k; base = b, pad)) for k in 0:(b^pad - 1))
+        origin = reshape(grid, pad, :, 1)
+        scramble(seed::Integer) = QuasiMonteCarlo.randomize_bits!(similar(origin), origin, HashOwenScramble(base = b, pad = pad, rng = Xoshiro(seed)))[:, :, 1]
+        scrambled = scramble(3)
+        @test sort(collect(eachcol(scrambled))) == sort(collect(eachcol(grid)))
+        mapped = collect(zip(eachcol(grid), eachcol(scrambled)))
+        @test all(
+            shared_digits(x, y) == shared_digits(x̃, ỹ)
+                for (x, x̃) in Iterators.take(mapped, 100), (y, ỹ) in mapped
+        )
+        # Unlike a digital shift, the last digit's shift varies with the digits above it.
+        @test length(unique(mod.(scrambled[end, :] .- grid[end, :], b))) > 1
+        @test scrambled != scramble(4)
+    end
+
+    # Any point count, and a longer sample keeps the points of a shorter one.
+    points = QuasiMonteCarlo.sample(1000, 3, SobolSample())
+    R(seed::Integer) = HashOwenScramble(base = 2, pad = 32, rng = Xoshiro(seed))
+    long = randomize(points, R(1))
+    @test randomize(points[:, 1:37], R(1)) == long[:, 1:37]
+    @test all(0 .<= long .< 1)
+
+    # Each scrambled point is uniform: its mean over 4000 seeds is within 4 standard errors of ½.
+    draws = [randomize(points[:, 1:2], R(seed))[1, 2] for seed in 1:4000]
+    @test abs(mean(draws) - 0.5) < 4 * sqrt(1 / 12 / length(draws))
+end
+
+@testset "HashOwenScramble adds the shift without digit overflow" begin
+    digits = reshape(Int8[126], 1, 1, 1)
+    scramble = HashOwenScramble(base = Int8(127), pad = Int8(1), rng = Xoshiro(0, 1, 0, 0))
+    result = QuasiMonteCarlo.randomize_bits!(similar(digits), digits, scramble)
+    @test only(result) === Int8(45)
+end
+
+@testset "HashOwenScramble on packed digit words" begin
+    @test QuasiMonteCarlo.splitmix64(UInt64(0)) == 0xe220a8397b1dcdaf
+    d, n = 4, 300
+    sobol = SobolSeq(d).m .<< (32 .- (1:32)')
+    R(seed::Integer; pad::Integer = 32) = HashOwenScramble(base = 2, pad = pad, rng = Xoshiro(seed))
+    """The digit-array path every ScrambleMethod shares, on the d × n points `x`."""
+    function digit_array_scramble(x::AbstractMatrix{<:Real}, R::ScrambleMethod)
+        random_x = permutedims(copy(x))
+        invoke(
+            QuasiMonteCarlo.randomize!,
+            Tuple{AbstractMatrix{eltype(x)}, AbstractMatrix{eltype(x)}, ScrambleMethod},
+            random_x, permutedims(x), R
+        )
+        return permutedims(random_x)
+    end
+
+    words = QuasiMonteCarlo.sample(n, d, DigitalNetSample(sobol), UInt32)
+    points = QuasiMonteCarlo.sample(n, d, DigitalNetSample(sobol))
+    @test words ./ 2.0^32 == points
+    wide = QuasiMonteCarlo.sample(n, d, DigitalNetSample(sobol), UInt64)
+    @test wide == UInt64.(words) .<< 32
+
+    # Bit for bit at pad = 32: the words, the floats routed through words, and the digit
+    # arrays. A float scramble is the midpoint of its cell, half a last digit above the word.
+    for seed in 1:3
+        reference = digit_array_scramble(points, R(seed))
+        for digit_words in (words, wide)
+            width = 8 * sizeof(eltype(digit_words))
+            randomized_words = randomize(digit_words, R(seed))
+            @test ldexp.(Float64.(randomized_words), -width) .+ ldexp(1.0, -33) == reference
+        end
+        @test randomize(points, R(seed)) == reference
+    end
+    # A shorter pad clears the digits after it; Float32 holds the leading 24 digits exactly.
+    single = Float32.(words .>> 8) ./ 2.0f0^24
+    @test (randomize(words, R(5; pad = 20)) .+ 2.0f0^11) ./ 2.0f0^32 == digit_array_scramble(single, R(5; pad = 20))
+    @test randomize(single, R(5; pad = 20)) == digit_array_scramble(single, R(5; pad = 20))
+    # At pad = 24, both paths keep all 24 cells' digits and round inside the cell.
+    @test randomize(single, R(5; pad = 24)) == digit_array_scramble(single, R(5; pad = 24))
+
+    scrambled(count::Integer) = QuasiMonteCarlo.sample(count, d, DigitalNetSample(sobol; R = R(7)), UInt32)
+    # A longer scrambled sample keeps the points of a shorter one.
+    @test scrambled(n)[:, 1:37] == scrambled(37)
+    @test (scrambled(n) .+ 0.5) ./ 2.0^32 == QuasiMonteCarlo.sample(n, d, DigitalNetSample(sobol; R = R(7)))
+
+    @test_throws ArgumentError randomize(words, HashOwenScramble(base = 3, pad = 20))
+    @test_throws ArgumentError randomize(words, R(1; pad = 33))
+    @test_throws ArgumentError QuasiMonteCarlo.sample(n, d, DigitalNetSample(sobol; R = OwenScramble(base = 2)), UInt32)
+end
+
+@testset "$Scramble preserves the last representable binary digit" for Scramble in (MatousekScramble, DigitalShift)
+    generators = UInt16[0x0020;;]
+    plain = QuasiMonteCarlo.sample(2, 1, DigitalNetSample(generators), Float16)
+    scramble() = Scramble(base = 2, pad = 11, rng = Xoshiro(1))
+    scrambled = QuasiMonteCarlo.sample(2, 1, DigitalNetSample(generators; R = scramble()), Float16)
+    @test scrambled == randomize(plain, scramble())
+    @test allunique(scrambled)
+end
+
+@testset "$Scramble held as scrambled generating matrices and shifts samples the same points" for Scramble in (MatousekScramble, DigitalShift)
+    d, n = 4, 64
+    sobol = SobolSeq(d).m .<< (32 .- (1:32)')
+    for pad in (32, 20)
+        direct = QuasiMonteCarlo.sample(n, d, DigitalNetSample(sobol; R = Scramble(base = 2, pad = pad, rng = Xoshiro(3))), UInt32)
+        @test all((word::Unsigned) -> iszero(word & (typemax(UInt32) >> pad)), direct)
+        matrices, shifts = QuasiMonteCarlo.scramble_generators(sobol, d, Scramble(base = 2, pad = pad, rng = Xoshiro(3)))
+        held = DigitalNetSample(matrices; shift = shifts)
+        @test QuasiMonteCarlo.sample(n, d, held, UInt32) == direct
+        # A longer sample keeps a shorter one's points, and fewer dimensions the leading ones.
+        @test QuasiMonteCarlo.sample(2n, d, held, UInt32)[:, 1:n] == direct
+        @test QuasiMonteCarlo.sample(n, 2, held, UInt32) == direct[1:2, :]
+        # Floats are the left ends of the cells of the leading 32 digits.
+        @test QuasiMonteCarlo.sample(n, d, held, Float64) == Float64.(direct) ./ 2.0^32
+    end
+    sobol_held = DigitalNetSample(sobol; shift = zeros(UInt32, d - 1))
+    @test_throws ArgumentError QuasiMonteCarlo.sample(n, d, sobol_held, UInt32)
+    @test_throws ArgumentError DigitalNetSample(sobol; R = Scramble(base = 2, pad = 32), shift = zeros(UInt32, d))
+end
+
+@testset "$Scramble preserves unsigned net counts and task reproducibility" for Scramble in (MatousekScramble, DigitalShift)
+    dimensions, points = 2, 64
+    generators = SobolSeq(dimensions).m .<< (32 .- (1:32)')
+    function scrambled_net(seed::Integer)
+        scramble = Scramble(base = 2, pad = 32, rng = Xoshiro(seed))
+        return QuasiMonteCarlo.sample(points, dimensions, DigitalNetSample(generators; R = scramble), UInt32)
+    end
+    plain = QuasiMonteCarlo.sample(points, dimensions, DigitalNetSample(generators), UInt32)
+    scrambled = scrambled_net(1)
+    for first_digits in 0:6
+        splits = (first_digits, 6 - first_digits)
+        @test box_counts(scrambled, splits) == box_counts(plain, splits)
+    end
+    serial = [scrambled_net(seed) for seed in 1:8]
+    tasks = [Threads.@spawn(scrambled_net(seed)) for seed in 1:8]
+    @test fetch.(tasks) == serial
+end
+
+@testset "Matousek generator draws use the digit packing convention" begin
+    scramble = MatousekScramble(base = 2, pad = 4)
+    matrix, shift = QuasiMonteCarlo.getmatousek(Xoshiro(1), scramble.pad, scramble.base)
+    masks, packed_shift = QuasiMonteCarlo.digit_words(UInt8, matrix, shift)
+    @test QuasiMonteCarlo.draw_digit_words(Xoshiro(1), scramble, UInt8) == (; masks, shift = packed_shift)
 end

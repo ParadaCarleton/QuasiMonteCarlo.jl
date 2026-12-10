@@ -14,7 +14,7 @@ module QuasiMonteCarlo
 using Sobol: Sobol
 using LatticeRules: LatticeRules
 include("lattice_rules_32bit_patch.jl")
-using Primes: nextprime, nextprimes
+using Primes: isprime, nextprime, nextprimes
 using LinearAlgebra: Diagonal, LowerTriangular, UpperTriangular
 using Random: Random, AbstractRNG, rand!, shuffle
 using ConcreteStructs: @concrete
@@ -337,6 +337,7 @@ randomize(x, S::NoRand) = x
 
 include("RandomizedQuasiMonteCarlo/shifting.jl")
 include("RandomizedQuasiMonteCarlo/scrambling_base_b.jl")
+include("DigitalNet.jl")
 include("RandomizedQuasiMonteCarlo/iterators.jl")
 
 include("precompile.jl")
@@ -346,6 +347,7 @@ export SamplingAlgorithm,
     generate_design_matrices,
     GridSample,
     SobolSample,
+    DigitalNetSample,
     LatinHypercubeSample,
     RandomizedHaltonSample,
     LatticeRuleSample,
@@ -361,6 +363,8 @@ export SamplingAlgorithm,
     Shift,
     ScrambleMethod,
     OwenScramble,
+    LaineKarrasScramble,
+    HashOwenScramble,
     MatousekScramble,
     DigitalShift,
     DesignMatrix
