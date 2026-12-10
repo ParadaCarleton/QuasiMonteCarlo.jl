@@ -1018,6 +1018,7 @@ end
     sobol = SobolSeq(d).m .<< (32 .- (1:32)')
     for pad in (32, 20)
         direct = QuasiMonteCarlo.sample(n, d, DigitalNetSample(sobol; R = Scramble(base = 2, pad = pad, rng = Xoshiro(3))), UInt32)
+        @test all((word::Unsigned) -> iszero(word & (typemax(UInt32) >> pad)), direct)
         matrices, shifts = QuasiMonteCarlo.scramble_generators(sobol, d, Scramble(base = 2, pad = pad, rng = Xoshiro(3)))
         held = DigitalNetSample(matrices; shift = shifts)
         @test QuasiMonteCarlo.sample(n, d, held, UInt32) == direct
@@ -1030,6 +1031,24 @@ end
     sobol_held = DigitalNetSample(sobol; shift = zeros(UInt32, d - 1))
     @test_throws ArgumentError QuasiMonteCarlo.sample(n, d, sobol_held, UInt32)
     @test_throws ArgumentError DigitalNetSample(sobol; R = Scramble(base = 2, pad = 32), shift = zeros(UInt32, d))
+end
+
+@testset "$Scramble preserves unsigned net counts and task reproducibility" for Scramble in (MatousekScramble, DigitalShift)
+    dimensions, points = 2, 64
+    generators = SobolSeq(dimensions).m .<< (32 .- (1:32)')
+    function scrambled_net(seed::Integer)
+        scramble = Scramble(base = 2, pad = 32, rng = Xoshiro(seed))
+        return QuasiMonteCarlo.sample(points, dimensions, DigitalNetSample(generators; R = scramble), UInt32)
+    end
+    plain = QuasiMonteCarlo.sample(points, dimensions, DigitalNetSample(generators), UInt32)
+    scrambled = scrambled_net(1)
+    for first_digits in 0:6
+        splits = (first_digits, 6 - first_digits)
+        @test box_counts(scrambled, splits) == box_counts(plain, splits)
+    end
+    serial = [scrambled_net(seed) for seed in 1:8]
+    tasks = [Threads.@spawn(scrambled_net(seed)) for seed in 1:8]
+    @test fetch.(tasks) == serial
 end
 
 @testset "Matousek generator draws use the digit packing convention" begin
