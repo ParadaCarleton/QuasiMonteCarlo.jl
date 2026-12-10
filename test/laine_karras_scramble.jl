@@ -25,7 +25,7 @@ end
     for T in (Float16, Float32, Float64), pad in (0, 1, 8, 11, 24, 32, 53, 64)
         edges = T[0 prevfloat(one(T)) eps(T) 1 // 2; nextfloat(zero(T)) prevfloat(T(1 // 2)) 0 1 // 4; 1 // 8 0 prevfloat(one(T)) floatmin(T)]
         points = hcat(edges, rand(Xoshiro(0), T, 3, 100))
-        scrambles = pad <= 32 ? (OwenScramble, LaineKarrasScramble) : (OwenScramble,)
+        scrambles = pad <= 32 ? (OwenScramble, HashOwenScramble, LaineKarrasScramble) : (OwenScramble, HashOwenScramble)
         for Scramble in scrambles
             scramble() = Scramble(base = 2, pad = pad, rng = Xoshiro(1))
             @test randomize(points, scramble()) == through_digits(points, scramble())
@@ -49,7 +49,7 @@ end
     setprecision(BigFloat, 8) do
         points = [prevfloat(0.5);;]
         @test QuasiMonteCarlo.unif2bits(only(points), big(2), pad = 2) == [0, 0]
-        for Scramble in (OwenScramble, LaineKarrasScramble)
+        for Scramble in (OwenScramble, HashOwenScramble, LaineKarrasScramble)
             scramble() = Scramble(base = big(2), pad = big(2), rng = Xoshiro(1))
             expected = through_digits(points, scramble())
             @test randomize(points, scramble()) == expected

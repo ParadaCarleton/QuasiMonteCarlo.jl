@@ -979,7 +979,7 @@ end
     single = Float32.(words .>> 8) ./ 2.0f0^24
     @test (randomize(words, R(5; pad = 20)) .+ 2.0f0^11) ./ 2.0f0^32 == digit_array_scramble(single, R(5; pad = 20))
     @test randomize(single, R(5; pad = 20)) == digit_array_scramble(single, R(5; pad = 20))
-    # At pad = 24 the midpoint needs a 25th digit, so both paths keep 23 digits.
+    # At pad = 24, both paths keep all 24 cells' digits and round inside the cell.
     @test randomize(single, R(5; pad = 24)) == digit_array_scramble(single, R(5; pad = 24))
 
     scrambled(count) = QuasiMonteCarlo.sample(count, d, DigitalNetSample(sobol; R = R(7)), UInt32)

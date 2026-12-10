@@ -212,6 +212,7 @@ true
 ```
 """
 root_node(seed::UInt64, dimension::Integer) = mix64(seed ⊻ mix64(UInt64(dimension)))
+root_node(seed::UInt64, dimension::Integer, ::ScrambleMethod) = root_node(seed, dimension)
 
 """
     child_node(node::UInt64, digit::Integer) -> UInt64
@@ -420,7 +421,7 @@ function randomize_words!(
     scale = ldexp(one(promote_type(T, Float32)), pad)
     source_points = Base.mightalias(random_points, points) ? copy(points) : points
     for (dimension, (column, random_column)) in enumerate(zip(eachcol(source_points), eachcol(random_points)))
-        root = root_node(seed, dimension)
+        root = root_node(seed, dimension, R)
         @inbounds @simd for point in eachindex(column, random_column)
             random_column[point] = scramble_coordinate(column[point], scale, root, pad, U, scramble_word)
         end
@@ -442,7 +443,7 @@ function scramble_columns(
     isempty(points) && return random_points
     pad = Int(R.pad)
     scale = ldexp(one(promote_type(T, Float32)), pad)
-    roots = [root_node(seed, dimension) for dimension in axes(points, 1)]
+    roots = [root_node(seed, dimension, R) for dimension in axes(points, 1)]
     for point in axes(points, 2)
         @inbounds @simd for dimension in axes(points, 1)
             random_points[dimension, point] = scramble_coordinate(points[dimension, point], scale, roots[dimension], pad, U, scramble_word)
@@ -454,8 +455,8 @@ end
 """Return whether `point` lies in `[0, 1)`."""
 in_unit_interval(point::Real) = 0 <= point < 1
 
-"""Whether `OwenScramble` `R` can scramble `points` as packed words."""
-function packs(points::AbstractMatrix{<:Base.IEEEFloat}, R::OwenScramble)
+"""Return whether an Owen-style scramble can pack these points without changing their digit conversion."""
+function packs(points::AbstractMatrix{<:Base.IEEEFloat}, R::ScrambleMethod)
     return R.base isa Base.BitInteger && R.base == 2 && 0 <= R.pad <= 64 && all(in_unit_interval, points)
 end
 
@@ -901,6 +902,8 @@ function splitmix64(value::Unsigned)
     return x ⊻ (x >> 31)
 end
 
+root_node(seed::UInt64, dimension::Integer, ::HashOwenScramble) = splitmix64(seed ⊻ splitmix64(UInt64(dimension)))
+
 function randomize_bits!(
         random_bits::AbstractArray{T, 3},
         origin_bits::AbstractArray{T, 3},
@@ -910,7 +913,7 @@ function randomize_bits!(
     b = UInt64(R.base)
     seed = rand(R.rng, UInt64)
     for s in 1:d
-        key = splitmix64(seed ⊻ splitmix64(UInt64(s)))
+        key = root_node(seed, s, R)
         for i in 1:n
             node = key # the hash of the digits above digit k
             for k in 1:pad
@@ -958,7 +961,7 @@ function randomize(words::AbstractMatrix{U}, R::HashOwenScramble) where {U <: Un
     seed = rand(R.rng, UInt64)
     random_words = similar(words)
     for s in axes(words, 1)
-        key = splitmix64(seed ⊻ splitmix64(UInt64(s)))
+        key = root_node(seed, s, R)
         for i in axes(words, 2)
             random_words[s, i] = hash_owen_word(words[s, i], key, R.pad)
         end
@@ -989,26 +992,13 @@ function randomize!(
         random_points::AbstractMatrix{T},
         points::AbstractMatrix{T}, R::HashOwenScramble
     ) where {T <: Base.IEEEFloat}
-    pad = Int(R.pad)
-    if R.base != 2 || pad > min(64, precision(T)) || !all(x -> 0 <= x < 1, points)
-        # Digits past the float's precision, or points outside [0, 1): the digit arrays.
+    if !packs(points, R)
         return invoke(
             randomize!, Tuple{AbstractMatrix{T}, AbstractMatrix{T}, ScrambleMethod},
             random_points, points, R
         )
     end
-    @assert size(points) == size(random_points)
-    # `points` holds one point per row here; the words hold one per column. Reading the
-    # words is exact, as the float holds all `pad` digits.
-    words = [
-        UInt64(floor(ldexp(points[i, s], pad))) << (64 - pad)
-            for s in axes(points, 2), i in axes(points, 1)
-    ]
-    random_words = randomize(words, R)
-    for s in axes(points, 2), i in axes(points, 1)
-        random_points[i, s] = word_midpoint(T, random_words[s, i], pad)
-    end
-    return
+    return randomize_words!(random_points, points, R, UInt64, hash_owen_word)
 end
 
 const DigitalMatrixScramble = Union{MatousekScramble, DigitalShift}
