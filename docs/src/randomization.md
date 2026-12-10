@@ -100,6 +100,12 @@ HashOwenScramble
 randomize(::AbstractMatrix{<:Unsigned}, ::HashOwenScramble)
 ```
 
+`MatousekScramble` and `DigitalShift` can also scramble a digital net's generating matrices.
+
+```@docs
+QuasiMonteCarlo.scramble_generators
+```
+
 ## Other methods
 
 `Shift(rng)` a.k.a. Cranley-Patterson Rotation. It is by far the fastest method; it is used in `LatticeRuleScramble` for example.
