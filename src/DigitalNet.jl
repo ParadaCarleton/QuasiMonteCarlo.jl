@@ -19,8 +19,8 @@ An unsigned `T` returns the digits themselves: each coordinate is a left-aligned
 holding its leading `8 * sizeof(T)` binary digits, randomized by `R` on the words, which
 `NoRand`, a base-2 [`HashOwenScramble`](@ref), [`MatousekScramble`](@ref) and
 [`DigitalShift`](@ref) support. The last two are applied to the generating matrices
-(`L C`, then a digit shift XORed into every point) rather than to the sampled points, and
-return floats as the midpoints of the cells of their first `pad` digits.
+(`L C`, then a digit shift XORed into every point) rather than to the sampled points.
+Float output uses the same digit cells and rounding as `randomize`.
 
 A `shift` (one left-aligned word per dimension, `R = NoRand()`) is XORed into every point
 of the net instead: with the matrices and shifts `scramble_generators` returns, it
@@ -228,13 +228,16 @@ end
 """
     _scrambled_digits2unif(T, x::Unsigned, pad)
 
-The first `pad` digits of the left-aligned integer `x` as the midpoint of their cell, in
-`(0, 1)`. A float `T` keeps the most digits it holds exactly with room for the midpoint, as
-`bits2unif` does.
+Decode the first `pad` digits of the left-aligned integer `x` with the rounding used by `bits2unif`.
 """
+function _scrambled_digits2unif(::Type{T}, x::Unsigned, pad::Integer) where {T <: Base.IEEEFloat}
+    return word_midpoint(T, x, min(pad, 8 * sizeof(x)))
+end
+
 function _scrambled_digits2unif(::Type{T}, x::Unsigned, pad::Integer) where {T <: AbstractFloat}
-    kept = min(pad, precision(T) - 1, 8 * sizeof(x))
-    return ldexp(2 * T(x >> (8 * sizeof(x) - kept)) + 1, -(kept + 1))
+    width = 8 * sizeof(x)
+    kept = min(pad, precision(T), width)
+    return round_into_cell(T, x >> (width - kept), one(cell_integer(T)) << kept)
 end
 _scrambled_digits2unif(::Type{T}, x::Unsigned, pad::Integer) where {T} = T(_scrambled_digits2unif(Float64, x, pad))
 _digits2unif(::Type{T}, x::Unsigned) where {T} = T(_digits2unif(Float64, x))

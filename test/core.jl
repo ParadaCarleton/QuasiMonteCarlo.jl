@@ -982,6 +982,15 @@ end
     @test_throws ArgumentError QuasiMonteCarlo.sample(n, d, DigitalNetSample(sobol; R = OwenScramble(base = 2)), UInt32)
 end
 
+@testset "$Scramble preserves the last representable binary digit" for Scramble in (MatousekScramble, DigitalShift)
+    generators = UInt16[0x0020;;]
+    plain = QuasiMonteCarlo.sample(2, 1, DigitalNetSample(generators), Float16)
+    scramble() = Scramble(base = 2, pad = 11, rng = Xoshiro(1))
+    scrambled = QuasiMonteCarlo.sample(2, 1, DigitalNetSample(generators; R = scramble()), Float16)
+    @test scrambled == randomize(plain, scramble())
+    @test allunique(scrambled)
+end
+
 @testset "$Scramble held as scrambled generating matrices and shifts samples the same points" for Scramble in (MatousekScramble, DigitalShift)
     d, n = 4, 64
     sobol = SobolSeq(d).m .<< (32 .- (1:32)')
